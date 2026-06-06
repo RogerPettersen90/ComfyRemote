@@ -45,14 +45,22 @@ fun GenerationProgress(state: GenUiState, modifier: Modifier = Modifier) {
         }
         val elapsed = if (state.startedAtMs > 0) ((nowMs - state.startedAtMs) / 1000).coerceAtLeast(0) else 0
 
+        // Linear ETA from progress so far: once we're a little way in, project
+        // the remaining time. Hidden early on (and while cancelling) where the
+        // estimate would be wild or meaningless.
+        val eta: Long? = if (!state.isCancelling && state.progress in 0.05f..0.999f && elapsed >= 2)
+            (elapsed * (1f - state.progress) / state.progress).toLong()
+        else null
+
         Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.progress > 0f) {
                 LinearProgressIndicator(progress = { animated }, modifier = Modifier.fillMaxWidth())
             } else {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
+            val tail = "  ·  ${fmtElapsed(elapsed)}" + (eta?.let { "  ·  ~${fmtElapsed(it)} left" } ?: "")
             Text(
-                text = state.statusText.ifEmpty { "Working…" } + "  ·  ${fmtElapsed(elapsed)}",
+                text = state.statusText.ifEmpty { "Working…" } + tail,
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),

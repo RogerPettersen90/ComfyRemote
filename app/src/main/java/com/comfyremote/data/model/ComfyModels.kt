@@ -38,6 +38,8 @@ data class GeneratedMedia(
 data class GenUiState(
     val prompt: String = "",
     val params: GenParams = GenParams.defaults(GenType.IMAGE),
+    /** Id of the selected [com.comfyremote.data.model.WorkflowVariant] for this tab. */
+    val variantId: String = "",
     val phase: Phase = Phase.Idle,
     /** 0f..1f sampler progress, only meaningful while [Phase.Running]. */
     val progress: Float = 0f,
@@ -49,8 +51,11 @@ data class GenUiState(
      *  elapsed-time readout so long, slow steps still look alive. */
     val startedAtMs: Long = 0L,
 ) {
-    enum class Phase { Idle, Queued, Running, Done, Error }
+    enum class Phase { Idle, Queued, Running, Cancelling, Done, Error }
 
-    val isBusy: Boolean get() = phase == Phase.Queued || phase == Phase.Running
+    /** True while a run is queued, executing, or being torn down — the UI stays
+     *  in its "working" layout (cancel button, locked params) throughout. */
+    val isBusy: Boolean get() = phase == Phase.Queued || phase == Phase.Running || phase == Phase.Cancelling
+    val isCancelling: Boolean get() = phase == Phase.Cancelling
     val canGenerate: Boolean get() = !isBusy && prompt.isNotBlank()
 }

@@ -1,6 +1,7 @@
 package com.comfyremote.network
 
 import com.comfyremote.data.model.GenParams
+import com.comfyremote.data.model.ModelLoaderSpec
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
@@ -46,7 +47,12 @@ object WorkflowInjector {
      * @return a JSONObject (the node graph) ready to wrap in a /prompt request
      * @throws WorkflowException if no injection point can be found
      */
-    fun inject(templateJson: String, prompt: String, params: GenParams? = null): JSONObject {
+    fun inject(
+        templateJson: String,
+        prompt: String,
+        params: GenParams? = null,
+        modelLoader: ModelLoaderSpec? = null,
+    ): JSONObject {
         val graph: JSONObject
         // Strategy 1: explicit placeholder token in the raw text.
         if (templateJson.contains(PROMPT_TOKEN)) {
@@ -65,8 +71,24 @@ object WorkflowInjector {
                 .getJSONObject("inputs")
                 .put("text", prompt)
         }
-        params?.let { applyParams(graph, it) }
+        params?.let {
+            applyParams(graph, it)
+            if (it.model.isNotBlank() && modelLoader != null) applyModel(graph, modelLoader, it.model)
+        }
         return stripNonNodes(graph)
+    }
+
+    /**
+     * Override the selected model in every node of the loader's [spec] class.
+     * Used by the model picker; only touches the specified loader, so secondary
+     * loaders (e.g. LTX's separate text-encoder checkpoint) keep their defaults.
+     */
+    private fun applyModel(graph: JSONObject, spec: ModelLoaderSpec, model: String) {
+        for (id in graph.keys()) {
+            val node = graph.optJSONObject(id) ?: continue
+            if (node.optString("class_type") != spec.nodeClass) continue
+            node.optJSONObject("inputs")?.put(spec.inputName, model)
+        }
     }
 
     /**
@@ -95,12 +117,20 @@ object WorkflowInjector {
                 "EmptyLatentImage" -> {
                     inputs.put("width", p.width); inputs.put("height", p.height)
                 }
-                "EmptyHunyuanLatentVideo", "EmptyLTXVLatentVideo", "EmptyMochiLatentVideo" -> {
+                "EmptyHunyuanLatentVideo", "EmptyMochiLatentVideo" -> {
                     inputs.put("width", p.width); inputs.put("height", p.height)
                     // Frame count from clip seconds × fps, snapped to WAN's 4n+1 rule.
-                    val frames = ((p.durationSec * p.fps) / 4.0).roundToInt() * 4 + 1
-                    inputs.put("length", frames.coerceAtLeast(5))
+                    inputs.put("length", videoFrames(p, temporalStride = 4))
                 }
+                "EmptyLTXVLatentVideo" -> {
+                    inputs.put("width", p.width); inputs.put("height", p.height)
+                    // LTX latents compress time by 8, so frame count must be 8n+1.
+                    inputs.put("length", videoFrames(p, temporalStride = 8))
+                }
+                // LTX uses a custom-sampler pipeline: step count lives on the
+                // scheduler, and the frame rate on the conditioning node.
+                "LTXVScheduler" -> inputs.put("steps", p.steps)
+                "LTXVConditioning" -> inputs.put("frame_rate", p.fps.toDouble())
                 "EmptyAceStep1.5LatentAudio", "EmptyAceStepLatentAudio" ->
                     inputs.put("seconds", p.durationSec.toDouble())
                 "TextEncodeAceStepAudio1.5", "TextEncodeAceStepAudio" -> {
@@ -109,8 +139,18 @@ object WorkflowInjector {
                     if (inputs.has("seed")) inputs.put("seed", p.seed)
                 }
                 "CreateVideo" -> inputs.put("fps", p.fps.toDouble())
+                // LTX custom-sampler guidance + noise seed.
+                "CFGGuider" -> inputs.put("cfg", p.cfg.toDouble())
+                "RandomNoise" -> inputs.put("noise_seed", p.seed)
             }
         }
+    }
+
+    /** Frame count from clip seconds × fps, snapped to the model's temporal
+     *  stride (`stride·n + 1`). Always at least one full chunk. */
+    private fun videoFrames(p: GenParams, temporalStride: Int): Int {
+        val n = ((p.durationSec * p.fps).toDouble() / temporalStride).roundToInt().coerceAtLeast(1)
+        return n * temporalStride + 1
     }
 
     /**

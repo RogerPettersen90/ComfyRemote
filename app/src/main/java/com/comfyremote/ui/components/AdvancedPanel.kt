@@ -38,21 +38,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.comfyremote.data.model.GenParams
 import com.comfyremote.data.model.GenType
+import com.comfyremote.data.model.Workflows
 import kotlin.math.roundToInt
 
 /**
  * Collapsible "Advanced settings" panel. Collapsed by default to keep the UI
- * minimal; expands to reveal the [GenParams] sliders relevant to [type].
+ * minimal; expands to reveal the workflow picker, [GenParams] sliders relevant
+ * to [type], and (when the active workflow supports it) a server-model picker.
  */
 @Composable
 fun AdvancedPanel(
     type: GenType,
+    variantId: String,
     params: GenParams,
+    modelOptions: List<String>,
     enabled: Boolean,
+    onVariantChange: (String) -> Unit,
+    onModelChange: (String) -> Unit,
     onChange: (GenParams) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable(type) { mutableStateOf(false) }
+    val variants = Workflows.variants(type)
+    val activeVariant = Workflows.variant(type, variantId)
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Header row toggles the panel.
@@ -76,6 +84,16 @@ fun AdvancedPanel(
 
         AnimatedVisibility(visible = expanded) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Workflow picker, only shown when a tab offers more than one.
+                if (variants.size > 1) {
+                    LabeledDropdown(
+                        label = "Workflow",
+                        current = activeVariant.label,
+                        options = variants.map { it.label to it.id },
+                        enabled = enabled,
+                        onSelect = onVariantChange,
+                    )
+                }
                 when (type) {
                     GenType.IMAGE -> {
                         StepsSlider(params, enabled, onChange, 1f..50f)
@@ -83,14 +101,14 @@ fun AdvancedPanel(
                         ResolutionDropdown(params, enabled, onChange, IMAGE_RES)
                     }
                     GenType.VIDEO -> {
-                        StepsSlider(params, enabled, onChange, 2f..20f)
+                        StepsSlider(params, enabled, onChange, 2f..40f)
                         CfgSlider(params, enabled, onChange, 1f..10f)
                         ResolutionDropdown(params, enabled, onChange, VIDEO_RES)
                         // Clip length in seconds (frames are derived as seconds × fps).
                         LabeledSlider("Length", fmtDuration(params.durationSec), params.durationSec.toFloat(), 1f..20f, enabled) {
                             onChange(params.copy(durationSec = it.roundToInt()))
                         }
-                        VideoCostHint(params)
+                        VideoCostHint(params, activeVariant.temporalStride, activeVariant.vramHeavy)
                     }
                     GenType.MUSIC -> {
                         StepsSlider(params, enabled, onChange, 4f..30f)
@@ -103,6 +121,10 @@ fun AdvancedPanel(
                     }
                 }
                 SeedControl(params, enabled, onChange)
+                // Model picker for workflows whose main model is selectable.
+                if (activeVariant.modelLoader != null) {
+                    ModelDropdown(params.model, modelOptions, enabled, onModelChange)
+                }
             }
         }
     }
@@ -145,10 +167,12 @@ private fun fmtDuration(seconds: Int): String =
  * of a 24 GB GPU and each sampler step slows from seconds to minutes.
  */
 @Composable
-private fun VideoCostHint(p: GenParams) {
-    val frames = ((p.durationSec * p.fps) / 4.0).roundToInt() * 4 + 1
+private fun VideoCostHint(p: GenParams, temporalStride: Int, vramHeavy: Boolean) {
+    val n = ((p.durationSec * p.fps).toDouble() / temporalStride).roundToInt().coerceAtLeast(1)
+    val frames = n * temporalStride + 1
     val cost = p.width.toLong() * p.height * frames
-    val heavy = cost > 25_000_000L
+    // Only the VRAM-heavy model (WAN 14B) warns; it spills out of 24 GB past ~480p.
+    val heavy = vramHeavy && cost > 25_000_000L
     Text(
         text = "≈ $frames frames @ ${p.fps} fps" + if (heavy) "  ⚠ heavy — minutes per step, can be very slow" else "",
         style = MaterialTheme.typography.bodySmall,
@@ -199,6 +223,57 @@ private fun ResolutionDropdown(p: GenParams, enabled: Boolean, onChange: (GenPar
                 })
             }
         }
+    }
+}
+
+/** Generic labelled dropdown: a row that opens a menu of (label → value) pairs. */
+@Composable
+private fun LabeledDropdown(
+    label: String,
+    current: String,
+    options: List<Pair<String, String>>,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Column {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled) { open = true }
+                .padding(vertical = 12.dp, horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(current, color = MaterialTheme.colorScheme.primary)
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Choose $label")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (optLabel, value) ->
+                DropdownMenuItem(text = { Text(optLabel) }, onClick = { onSelect(value); open = false })
+            }
+        }
+    }
+}
+
+/**
+ * Model picker for the active workflow. Lists the installed models reported by
+ * the server, plus a "Default" entry (empty string) that keeps the template's
+ * own model. Shows a hint when the list hasn't loaded (server unreachable).
+ */
+@Composable
+private fun ModelDropdown(selected: String, options: List<String>, enabled: Boolean, onSelect: (String) -> Unit) {
+    val current = selected.ifEmpty { "Default (template)" }
+    val entries = listOf("Default (template)" to "") + options.map { it to it }
+    LabeledDropdown("Model", current, entries, enabled, onSelect)
+    if (options.isEmpty()) {
+        Text(
+            "No models listed — check the backend connection in Settings.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

@@ -29,6 +29,7 @@ fun PromptBar(
     placeholder: String,
     canGenerate: Boolean,
     isBusy: Boolean,
+    isCancelling: Boolean,
     onPromptChange: (String) -> Unit,
     onGenerate: () -> Unit,
     onCancel: () -> Unit,
@@ -47,16 +48,22 @@ fun PromptBar(
         )
 
         // While busy the primary button becomes a Cancel action (calls /interrupt);
-        // otherwise it triggers generation.
+        // otherwise it triggers generation. Once cancellation is requested the
+        // button locks into a "Cancelling…" state until the run actually stops.
         if (isBusy) {
             Button(
                 onClick = onCancel,
+                enabled = !isCancelling,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(20.dp))
-                Text("  Cancel")
+                if (isCancelling) {
+                    Text("  Cancelling…")
+                } else {
+                    Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Text("  Cancel")
+                }
             }
         } else {
             Button(

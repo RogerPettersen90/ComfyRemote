@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -30,6 +31,10 @@ fun GenerationScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState(type).collectAsStateWithLifecycle()
+    val modelOptions by viewModel.modelOptions(type).collectAsStateWithLifecycle()
+
+    // Load the installed-model list whenever the active workflow changes.
+    LaunchedEffect(type, state.variantId) { viewModel.refreshModels(type) }
 
     Column(
         modifier = modifier
@@ -44,6 +49,7 @@ fun GenerationScreen(
             placeholder = "Describe the ${type.title.lowercase()} you want…",
             canGenerate = state.canGenerate,
             isBusy = state.isBusy,
+            isCancelling = state.isCancelling,
             onPromptChange = { viewModel.onPromptChange(type, it) },
             onGenerate = { viewModel.generate(type) },
             onCancel = { viewModel.cancel(type) },
@@ -52,8 +58,12 @@ fun GenerationScreen(
         // 2) Collapsible advanced parameters (disabled while a run is in flight)
         AdvancedPanel(
             type = type,
+            variantId = state.variantId,
             params = state.params,
+            modelOptions = modelOptions,
             enabled = !state.isBusy,
+            onVariantChange = { viewModel.onVariantChange(type, it) },
+            onModelChange = { viewModel.onModelChange(type, it) },
             onChange = { viewModel.onParamsChange(type, it) },
         )
 

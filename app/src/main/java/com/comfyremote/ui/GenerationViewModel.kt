@@ -12,11 +12,14 @@ import com.comfyremote.data.model.GenParams
 import com.comfyremote.data.model.GenType
 import com.comfyremote.data.model.GenUiState
 import com.comfyremote.data.model.MediaKind
+import com.comfyremote.data.model.Workflows
 import com.comfyremote.network.ComfyEvent
 import com.comfyremote.network.WorkflowInjector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,21 +37,82 @@ class GenerationViewModel(app: Application) : AndroidViewModel(app) {
 
     private val appCtx = app as ComfyApplication
     private val connection get() = appCtx.connection
+    private val settings get() = appCtx.settings
 
-    // One state holder per tab, seeded with that mode's default parameters.
+    // One state holder per tab, seeded with that mode's default variant + params.
     private val states: Map<GenType, MutableStateFlow<GenUiState>> =
-        GenType.entries.associateWith { MutableStateFlow(GenUiState(params = GenParams.defaults(it))) }
+        GenType.entries.associateWith { type ->
+            val variant = Workflows.default(type)
+            MutableStateFlow(GenUiState(params = variant.defaults, variantId = variant.id))
+        }
+
+    // Installed-model options for each tab's active variant (empty if the
+    // variant has no picker or the server is unreachable).
+    private val modelOptions: Map<GenType, MutableStateFlow<List<String>>> =
+        GenType.entries.associateWith { MutableStateFlow(emptyList<String>()) }
 
     // Tracks the in-flight generation coroutine per tab so it can be cancelled.
     private val jobs = mutableMapOf<GenType, Job>()
+    // Debounced persistence job per tab (slider drags fire rapidly).
+    private val saveJobs = mutableMapOf<GenType, Job>()
+
+    init {
+        // Restore persisted Advanced settings (variant + params) for each tab.
+        viewModelScope.launch {
+            GenType.entries.forEach { type ->
+                settings.loadTabState(type)?.let { (variantId, params) ->
+                    states.getValue(type).update { it.copy(variantId = variantId, params = params) }
+                }
+            }
+        }
+    }
 
     fun uiState(type: GenType): StateFlow<GenUiState> = states.getValue(type).asStateFlow()
+
+    fun modelOptions(type: GenType): StateFlow<List<String>> = modelOptions.getValue(type).asStateFlow()
 
     fun onPromptChange(type: GenType, text: String) =
         states.getValue(type).update { it.copy(prompt = text) }
 
-    fun onParamsChange(type: GenType, params: GenParams) =
+    fun onParamsChange(type: GenType, params: GenParams) {
         states.getValue(type).update { it.copy(params = params) }
+        persist(type)
+    }
+
+    /** Switch this tab's workflow; resets params to the new variant's defaults. */
+    fun onVariantChange(type: GenType, variantId: String) {
+        val variant = Workflows.variant(type, variantId)
+        states.getValue(type).update { it.copy(variantId = variantId, params = variant.defaults) }
+        persist(type)
+        refreshModels(type)
+    }
+
+    fun onModelChange(type: GenType, model: String) {
+        states.getValue(type).update { it.copy(params = it.params.copy(model = model)) }
+        persist(type)
+    }
+
+    /** Fetch the installed-model list for this tab's active variant. */
+    fun refreshModels(type: GenType) {
+        val variant = Workflows.variant(type, states.getValue(type).value.variantId)
+        val spec = variant.modelLoader
+        if (spec == null) {
+            modelOptions.getValue(type).value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            modelOptions.getValue(type).value = connection.fetchModelOptions(spec.objectInfoKey, spec.inputName)
+        }
+    }
+
+    private fun persist(type: GenType) {
+        saveJobs[type]?.cancel()
+        saveJobs[type] = viewModelScope.launch {
+            delay(300)   // coalesce bursts of slider changes into one write
+            val s = states.getValue(type).value
+            settings.saveTabState(type, s.variantId, s.params)
+        }
+    }
 
     /**
      * Full generation lifecycle for one tab:
@@ -59,6 +123,7 @@ class GenerationViewModel(app: Application) : AndroidViewModel(app) {
         val prompt = flow.value.prompt
         if (prompt.isBlank() || flow.value.isBusy) return
 
+        val variant = Workflows.variant(type, flow.value.variantId)
         // Resolve a concrete seed: -1 ("random") becomes a fresh value per run.
         val params = flow.value.params.let {
             if (it.randomSeed) it.copy(seed = Random.nextLong(0, 1_000_000_000_000L)) else it
@@ -69,10 +134,10 @@ class GenerationViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 // 1) Read + inject the bundled template (off the main thread).
                 val template = withContext(Dispatchers.IO) {
-                    getApplication<Application>().assets.open(type.assetFile)
+                    getApplication<Application>().assets.open(variant.assetFile)
                         .bufferedReader().use { it.readText() }
                 }
-                val graph = WorkflowInjector.inject(template, prompt, params)
+                val graph = WorkflowInjector.inject(template, prompt, params, variant.modelLoader)
 
                 // 2) Queue it.
                 val promptId = connection.queuePrompt(graph)
@@ -110,16 +175,20 @@ class GenerationViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Abort an in-flight generation: tell the backend to stop, cancel the
-     * local coroutine (which closes the websocket via awaitClose), and reset
-     * the tab to idle.
+     * Abort an in-flight generation: tell the backend to stop, then tear down
+     * the local coroutine. We surface a brief "Cancelling…" state because
+     * ComfyUI's `/interrupt` only takes effect at the next sampler-step
+     * boundary, so on a slow step the stop isn't instantaneous server-side.
      */
     fun cancel(type: GenType) {
         val flow = states.getValue(type)
-        if (!flow.value.isBusy) return
-        viewModelScope.launch { connection.interrupt() }
-        jobs[type]?.cancel()
-        flow.update { it.copy(phase = GenUiState.Phase.Idle, statusText = "", progress = 0f) }
+        if (!flow.value.isBusy || flow.value.isCancelling) return
+        flow.update { it.copy(phase = GenUiState.Phase.Cancelling, statusText = "Cancelling…") }
+        viewModelScope.launch {
+            runCatching { connection.interrupt() }
+            jobs[type]?.cancelAndJoin()
+            flow.update { it.copy(phase = GenUiState.Phase.Idle, statusText = "", progress = 0f, startedAtMs = 0L) }
+        }
     }
 
     /** Save the current result into the device's shared media collection. */

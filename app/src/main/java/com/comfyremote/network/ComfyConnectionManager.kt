@@ -318,6 +318,37 @@ class ComfyConnectionManager(
         runCatching { client.newCall(request).await().use { } }
     }
 
+    /**
+     * List the available options for a combo input (e.g. the installed
+     * checkpoints) by reading `/object_info/{nodeClass}`. Drives the model
+     * picker. Returns an empty list if the server is unreachable or the node
+     * isn't installed.
+     *
+     * ComfyUI reports combo inputs in two shapes across versions:
+     *   - `[[opt, opt, ...], {meta}]`            (options inline as the type)
+     *   - `["COMBO", {"options": [opt, ...]}]`   (options under meta)
+     */
+    suspend fun fetchModelOptions(nodeClass: String, inputName: String): List<String> = runCatching {
+        val response = client.newCall(
+            Request.Builder().url("${base()}/object_info/$nodeClass").build()
+        ).await()
+        withContext(Dispatchers.IO) {
+            response.use {
+                if (!it.isSuccessful) return@use emptyList()
+                val body = it.body?.string().orEmpty()
+                val input = JSONObject(body).optJSONObject(nodeClass)
+                    ?.optJSONObject("input") ?: return@use emptyList()
+                val spec = (input.optJSONObject("required")?.optJSONArray(inputName)
+                    ?: input.optJSONObject("optional")?.optJSONArray(inputName))
+                    ?: return@use emptyList()
+                val arr = spec.optJSONArray(0)
+                    ?: spec.optJSONObject(1)?.optJSONArray("options")
+                    ?: return@use emptyList()
+                (0 until arr.length()).map { i -> arr.optString(i) }.filter { s -> s.isNotEmpty() }
+            }
+        }
+    }.getOrDefault(emptyList())
+
     /** Lightweight reachability probe for the Settings screen. */
     suspend fun ping(): Boolean = runCatching {
         val request = Request.Builder().url("${base()}/system_stats").build()

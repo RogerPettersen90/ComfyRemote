@@ -1,0 +1,73 @@
+{
+  "_comment": "LTX-2.3 text-to-video (22B dev fp8), minimal single-stage t2v path. Verified end-to-end on ComfyUI 0.20.1 / RTX 3090 (~40s at 512x320, 49 frames, 20 steps). The user prompt is injected at the %%PROMPT%% token in node 3. The gemma text encoder is loaded separately via LTXAVTextEncoderLoader (the LTX checkpoint does not bundle a usable text encoder). Output is an .mp4 under the 'images' key; the app's refineKind() treats the .mp4 extension as video. LTX latents use an 8n+1 frame rule (see WorkflowInjector). No spatial upscaler / audio stage (those models aren't installed); this trades a little quality for speed and reliability.",
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": { "ckpt_name": "ltx-2.3-22b-dev-fp8.safetensors" },
+    "_meta": { "title": "Load LTX-2 Checkpoint" }
+  },
+  "2": {
+    "class_type": "LTXAVTextEncoderLoader",
+    "inputs": { "text_encoder": "gemma_3_12B_it_fp4_mixed.safetensors", "ckpt_name": "ltx-2.3-22b-dev-fp8.safetensors", "device": "default" },
+    "_meta": { "title": "Load LTX Text Encoder (gemma)" }
+  },
+  "3": {
+    "class_type": "CLIPTextEncode",
+    "inputs": { "text": "%%PROMPT%%", "clip": ["2", 0] },
+    "_meta": { "title": "Positive Prompt" }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "inputs": { "text": "worst quality, blurry, jittery, distorted, watermark, text, low quality", "clip": ["2", 0] },
+    "_meta": { "title": "Negative Prompt" }
+  },
+  "5": {
+    "class_type": "LTXVConditioning",
+    "inputs": { "positive": ["3", 0], "negative": ["4", 0], "frame_rate": 25.0 },
+    "_meta": { "title": "LTXV Conditioning" }
+  },
+  "6": {
+    "class_type": "EmptyLTXVLatentVideo",
+    "inputs": { "width": 768, "height": 512, "length": 49, "batch_size": 1 },
+    "_meta": { "title": "Empty LTXV Latent Video" }
+  },
+  "7": {
+    "class_type": "CFGGuider",
+    "inputs": { "model": ["1", 0], "positive": ["5", 0], "negative": ["5", 1], "cfg": 3.0 },
+    "_meta": { "title": "CFG Guider" }
+  },
+  "8": {
+    "class_type": "RandomNoise",
+    "inputs": { "noise_seed": 0 },
+    "_meta": { "title": "Random Noise" }
+  },
+  "9": {
+    "class_type": "KSamplerSelect",
+    "inputs": { "sampler_name": "euler" },
+    "_meta": { "title": "Sampler Select" }
+  },
+  "10": {
+    "class_type": "LTXVScheduler",
+    "inputs": { "steps": 20, "max_shift": 2.05, "base_shift": 0.95, "stretch": true, "terminal": 0.1, "latent": ["6", 0] },
+    "_meta": { "title": "LTXV Scheduler" }
+  },
+  "11": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": { "noise": ["8", 0], "guider": ["7", 0], "sampler": ["9", 0], "sigmas": ["10", 0], "latent_image": ["6", 0] },
+    "_meta": { "title": "Sampler (Custom Advanced)" }
+  },
+  "12": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": { "samples": ["11", 0], "vae": ["1", 2], "tile_size": 512, "overlap": 64, "temporal_size": 64, "temporal_overlap": 8 },
+    "_meta": { "title": "VAE Decode (Tiled)" }
+  },
+  "13": {
+    "class_type": "CreateVideo",
+    "inputs": { "images": ["12", 0], "fps": 25.0 },
+    "_meta": { "title": "Create Video" }
+  },
+  "14": {
+    "class_type": "SaveVideo",
+    "inputs": { "video": ["13", 0], "filename_prefix": "ComfyRemote", "format": "auto", "codec": "auto" },
+    "_meta": { "title": "Save Video" }
+  }
+}

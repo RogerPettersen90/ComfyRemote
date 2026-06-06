@@ -9,6 +9,8 @@ package com.comfyremote.data.model
  * same struct drives every workflow without per-node wiring here.
  *
  * @property seed -1 means "randomize on every run"; any value >= 0 is fixed.
+ * @property model server model name for the active workflow's main loader; empty
+ *           means "use the template default". See [com.comfyremote.data.model.ModelLoaderSpec].
  */
 data class GenParams(
     val steps: Int,
@@ -19,14 +21,13 @@ data class GenParams(
     val bpm: Int,           // music tempo
     val fps: Int,           // video frame rate (used to derive frame count from durationSec)
     val seed: Long,
+    val model: String = "",
 ) {
     val randomSeed: Boolean get() = seed < 0
 
     companion object {
-        fun defaults(type: GenType): GenParams = when (type) {
-            GenType.IMAGE -> GenParams(steps = 20, cfg = 7f, width = 1024, height = 1024, durationSec = 0, bpm = 0, fps = 0, seed = -1)
-            GenType.VIDEO -> GenParams(steps = 8, cfg = 3.5f, width = 480, height = 480, durationSec = 2, bpm = 0, fps = 16, seed = -1)
-            GenType.MUSIC -> GenParams(steps = 12, cfg = 2f, width = 0, height = 0, durationSec = 15, bpm = 120, fps = 0, seed = -1)
-        }
+        /** Defaults for a tab's *default* workflow variant. Variant-specific
+         *  defaults live on [WorkflowVariant.defaults]. */
+        fun defaults(type: GenType): GenParams = Workflows.default(type).defaults
     }
 }

@@ -4,8 +4,13 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.comfyremote.data.model.GenParams
+import com.comfyremote.data.model.GenType
+import com.comfyremote.data.model.Workflows
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 // One DataStore instance per process, scoped to the Context extension.
 private val Context.dataStore by preferencesDataStore(name = "comfy_settings")
@@ -39,4 +44,53 @@ class SettingsRepository(private val context: Context) {
 
     /** Called once at startup to seed [cachedBaseUrl] from disk. */
     fun updateCache(value: String) { cachedBaseUrl = value }
+
+    // ---------------------------------------------------------------------
+    // Per-tab Advanced settings (selected workflow variant + its parameters)
+    // ---------------------------------------------------------------------
+
+    private fun tabKey(type: GenType) = stringPreferencesKey("tab_${type.name}")
+
+    /** Persist a tab's selected variant and tuned [GenParams] as a JSON blob. */
+    suspend fun saveTabState(type: GenType, variantId: String, p: GenParams) {
+        val json = JSONObject()
+            .put("variant", variantId)
+            .put("steps", p.steps)
+            .put("cfg", p.cfg.toDouble())
+            .put("width", p.width)
+            .put("height", p.height)
+            .put("durationSec", p.durationSec)
+            .put("bpm", p.bpm)
+            .put("fps", p.fps)
+            .put("seed", p.seed)
+            .put("model", p.model)
+            .toString()
+        context.dataStore.edit { it[tabKey(type)] = json }
+    }
+
+    /**
+     * Restore a tab's persisted variant + params, or null if never saved.
+     * Missing fields fall back to the (resolved) variant's own defaults, so a
+     * future variant gaining a new field stays forward-compatible.
+     */
+    suspend fun loadTabState(type: GenType): Pair<String, GenParams>? {
+        val raw = context.dataStore.data.map { it[tabKey(type)] }.first() ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val variantId = o.optString("variant", Workflows.default(type).id)
+            val def = Workflows.variant(type, variantId).defaults
+            val params = GenParams(
+                steps = o.optInt("steps", def.steps),
+                cfg = o.optDouble("cfg", def.cfg.toDouble()).toFloat(),
+                width = o.optInt("width", def.width),
+                height = o.optInt("height", def.height),
+                durationSec = o.optInt("durationSec", def.durationSec),
+                bpm = o.optInt("bpm", def.bpm),
+                fps = o.optInt("fps", def.fps),
+                seed = o.optLong("seed", def.seed),
+                model = o.optString("model", def.model),
+            )
+            variantId to params
+        }.getOrNull()
+    }
 }
