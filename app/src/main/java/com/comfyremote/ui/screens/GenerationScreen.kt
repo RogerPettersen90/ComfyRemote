@@ -1,0 +1,69 @@
+package com.comfyremote.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.comfyremote.data.model.GenType
+import com.comfyremote.ui.GenerationViewModel
+import com.comfyremote.ui.components.AdvancedPanel
+import com.comfyremote.ui.components.GenerationProgress
+import com.comfyremote.ui.components.MediaOutput
+import com.comfyremote.ui.components.PromptBar
+
+/**
+ * The one screen shared by all three tabs. It is a pure function of the
+ * per-tab [com.comfyremote.data.model.GenUiState]: prompt input on top,
+ * progress in the middle, media output filling the rest.
+ */
+@Composable
+fun GenerationScreen(
+    type: GenType,
+    viewModel: GenerationViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState(type).collectAsStateWithLifecycle()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // 1) Prompt entry + generate/cancel button
+        PromptBar(
+            prompt = state.prompt,
+            placeholder = "Describe the ${type.title.lowercase()} you want…",
+            canGenerate = state.canGenerate,
+            isBusy = state.isBusy,
+            onPromptChange = { viewModel.onPromptChange(type, it) },
+            onGenerate = { viewModel.generate(type) },
+            onCancel = { viewModel.cancel(type) },
+        )
+
+        // 2) Collapsible advanced parameters (disabled while a run is in flight)
+        AdvancedPanel(
+            type = type,
+            params = state.params,
+            enabled = !state.isBusy,
+            onChange = { viewModel.onParamsChange(type, it) },
+        )
+
+        // 3) Live progress (only visible while busy)
+        GenerationProgress(state = state)
+
+        // 3) Result renderer (image / video / audio) + save action
+        MediaOutput(
+            state = state,
+            onSave = { onSaved -> viewModel.saveResult(type, onSaved) },
+        )
+    }
+}

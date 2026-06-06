@@ -1,0 +1,59 @@
+{
+  "_comment": "ACE-Step 1.5 text-to-music (turbo). Verified on ComfyUI 0.20.1 / RTX 3090. The user prompt is injected at the %%PROMPT%% token in node 13's 'tags' field (musical style/description). Output is an .mp3 under the 'audio' key. ACE 1.5 requires BOTH qwen text encoders via DualCLIPLoader (type 'ace'). Set generate_audio_codes=true for higher quality at the cost of speed; put song lyrics in node 13's 'lyrics' field if desired.",
+  "10": {
+    "class_type": "UNETLoader",
+    "inputs": { "unet_name": "acestep_v1.5_xl_turbo_bf16.safetensors", "weight_dtype": "default" },
+    "_meta": { "title": "Load ACE-Step Model" }
+  },
+  "11": {
+    "class_type": "DualCLIPLoader",
+    "inputs": { "clip_name1": "qwen_0.6b_ace15.safetensors", "clip_name2": "qwen_4b_ace15.safetensors", "type": "ace" },
+    "_meta": { "title": "Load ACE Text Encoders" }
+  },
+  "12": {
+    "class_type": "VAELoader",
+    "inputs": { "vae_name": "ace_1.5_vae.safetensors" },
+    "_meta": { "title": "Load Audio VAE" }
+  },
+  "13": {
+    "class_type": "TextEncodeAceStepAudio1.5",
+    "inputs": {
+      "clip": ["11", 0], "tags": "%%PROMPT%%", "lyrics": "", "seed": 0, "bpm": 120,
+      "duration": 15.0, "timesignature": "4", "language": "en", "keyscale": "C major",
+      "generate_audio_codes": false, "cfg_scale": 2.0, "temperature": 0.85, "top_p": 0.9, "top_k": 0, "min_p": 0.0
+    },
+    "_meta": { "title": "Positive Prompt (style tags)" }
+  },
+  "14": {
+    "class_type": "TextEncodeAceStepAudio1.5",
+    "inputs": {
+      "clip": ["11", 0], "tags": "", "lyrics": "", "seed": 0, "bpm": 120,
+      "duration": 15.0, "timesignature": "4", "language": "en", "keyscale": "C major",
+      "generate_audio_codes": false, "cfg_scale": 2.0, "temperature": 0.85, "top_p": 0.9, "top_k": 0, "min_p": 0.0
+    },
+    "_meta": { "title": "Negative Prompt" }
+  },
+  "15": {
+    "class_type": "EmptyAceStep1.5LatentAudio",
+    "inputs": { "seconds": 15.0, "batch_size": 1 },
+    "_meta": { "title": "Empty Latent Audio" }
+  },
+  "16": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": ["10", 0], "seed": 0, "steps": 12, "cfg": 2.0, "sampler_name": "euler",
+      "scheduler": "simple", "positive": ["13", 0], "negative": ["14", 0], "latent_image": ["15", 0], "denoise": 1.0
+    },
+    "_meta": { "title": "KSampler" }
+  },
+  "17": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": { "samples": ["16", 0], "vae": ["12", 0] },
+    "_meta": { "title": "VAE Decode (Audio)" }
+  },
+  "18": {
+    "class_type": "SaveAudioMP3",
+    "inputs": { "audio": ["17", 0], "filename_prefix": "ComfyRemote", "quality": "V0" },
+    "_meta": { "title": "Save Audio (MP3)" }
+  }
+}

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Talking to the self-hosted backend over the network -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- "Save to Device" via MediaStore needs this only on API ≤ 28; on
+         Android 10+ scoped storage covers it with no runtime permission. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <application
+        android:name=".ComfyApplication"
+        android:allowBackup="true"
+        android:label="ComfyRemote"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.ComfyRemote"
+        android:usesCleartextTraffic="true">
+        <!-- usesCleartextTraffic: the backend is reached over plain http:// on a
+             Tailscale IP (e.g. http://100.x.x.x:8188). Tailscale already encrypts
+             the transport, so cleartext at the app layer is acceptable here. -->
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.ComfyRemote">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

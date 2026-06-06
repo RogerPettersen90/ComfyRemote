@@ -1,0 +1,81 @@
+{
+  "_comment": "WAN 2.2 text-to-video (14B fp8, two-stage high/low noise). Verified on ComfyUI 0.20.1 / RTX 3090. The user prompt is injected at the %%PROMPT%% token in node 26. Output is an .mp4 under the 'images' key; the app's refineKind() treats the .mp4 extension as video. Tune steps/length/resolution below for speed vs quality.",
+  "20": {
+    "class_type": "UNETLoader",
+    "inputs": { "unet_name": "wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors", "weight_dtype": "default" },
+    "_meta": { "title": "Load Diffusion Model (High Noise)" }
+  },
+  "21": {
+    "class_type": "UNETLoader",
+    "inputs": { "unet_name": "wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors", "weight_dtype": "default" },
+    "_meta": { "title": "Load Diffusion Model (Low Noise)" }
+  },
+  "22": {
+    "class_type": "CLIPLoader",
+    "inputs": { "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan" },
+    "_meta": { "title": "Load CLIP (umt5)" }
+  },
+  "23": {
+    "class_type": "VAELoader",
+    "inputs": { "vae_name": "wan_2.1_vae.safetensors" },
+    "_meta": { "title": "Load VAE" }
+  },
+  "24": {
+    "class_type": "ModelSamplingSD3",
+    "inputs": { "model": ["20", 0], "shift": 8.0 },
+    "_meta": { "title": "ModelSampling (High)" }
+  },
+  "25": {
+    "class_type": "ModelSamplingSD3",
+    "inputs": { "model": ["21", 0], "shift": 8.0 },
+    "_meta": { "title": "ModelSampling (Low)" }
+  },
+  "26": {
+    "class_type": "CLIPTextEncode",
+    "inputs": { "clip": ["22", 0], "text": "%%PROMPT%%" },
+    "_meta": { "title": "Positive Prompt" }
+  },
+  "27": {
+    "class_type": "CLIPTextEncode",
+    "inputs": { "clip": ["22", 0], "text": "overexposed, blurry, low quality, jpeg artifacts, static, watermark, text, deformed" },
+    "_meta": { "title": "Negative Prompt" }
+  },
+  "28": {
+    "class_type": "EmptyHunyuanLatentVideo",
+    "inputs": { "width": 480, "height": 480, "length": 33, "batch_size": 1 },
+    "_meta": { "title": "Empty Latent Video" }
+  },
+  "29": {
+    "class_type": "KSamplerAdvanced",
+    "inputs": {
+      "model": ["24", 0], "add_noise": "enable", "noise_seed": 0, "steps": 8, "cfg": 3.5,
+      "sampler_name": "euler", "scheduler": "simple", "positive": ["26", 0], "negative": ["27", 0],
+      "latent_image": ["28", 0], "start_at_step": 0, "end_at_step": 4, "return_with_leftover_noise": "enable"
+    },
+    "_meta": { "title": "KSampler (High Noise)" }
+  },
+  "30": {
+    "class_type": "KSamplerAdvanced",
+    "inputs": {
+      "model": ["25", 0], "add_noise": "disable", "noise_seed": 0, "steps": 8, "cfg": 3.5,
+      "sampler_name": "euler", "scheduler": "simple", "positive": ["26", 0], "negative": ["27", 0],
+      "latent_image": ["29", 0], "start_at_step": 4, "end_at_step": 10000, "return_with_leftover_noise": "disable"
+    },
+    "_meta": { "title": "KSampler (Low Noise)" }
+  },
+  "31": {
+    "class_type": "VAEDecode",
+    "inputs": { "samples": ["30", 0], "vae": ["23", 0] },
+    "_meta": { "title": "VAE Decode" }
+  },
+  "32": {
+    "class_type": "CreateVideo",
+    "inputs": { "images": ["31", 0], "fps": 16.0 },
+    "_meta": { "title": "Create Video" }
+  },
+  "33": {
+    "class_type": "SaveVideo",
+    "inputs": { "video": ["32", 0], "filename_prefix": "ComfyRemote", "format": "auto", "codec": "auto" },
+    "_meta": { "title": "Save Video" }
+  }
+}

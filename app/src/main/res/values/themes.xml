@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bare launch theme. The real styling lives in Compose (ComfyRemoteTheme);
+         this only needs to be an action-bar-less base for the single Activity. -->
+    <style name="Theme.ComfyRemote" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
