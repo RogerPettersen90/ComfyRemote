@@ -118,6 +118,7 @@ fun AdvancedPanel(
                         LabeledSlider("Tempo", "${params.bpm} BPM", params.bpm.toFloat(), 60f..180f, enabled) {
                             onChange(params.copy(bpm = it.roundToInt()))
                         }
+                        HiFiAudioToggle(params, enabled, onChange)
                     }
                 }
                 SeedControl(params, enabled, onChange)
@@ -273,6 +274,29 @@ private fun ModelDropdown(selected: String, options: List<String>, enabled: Bool
             "No models listed — check the backend connection in Settings.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * Music-only toggle for ACE-Step's `generate_audio_codes` — clearer, more
+ * articulate vocals at the cost of a slower text-encode pass.
+ */
+@Composable
+private fun HiFiAudioToggle(p: GenParams, enabled: Boolean, onChange: (GenParams) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Hi-fi vocals", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Clearer singing, slower to generate",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = p.hiFiAudio,
+            onCheckedChange = { onChange(p.copy(hiFiAudio = it)) },
+            enabled = enabled,
         )
     }
 }

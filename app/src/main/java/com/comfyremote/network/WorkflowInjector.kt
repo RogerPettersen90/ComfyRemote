@@ -41,9 +41,15 @@ object WorkflowInjector {
     /** Author this token into a template node's text field to pin injection. */
     const val PROMPT_TOKEN = "%%PROMPT%%"
 
+    /** Optional token for song lyrics (e.g. ACE-Step's `lyrics` field). Replaced
+     *  with the user's lyrics; left empty (→ instrumental) when none are given. */
+    const val LYRICS_TOKEN = "%%LYRICS%%"
+
     /**
      * @param templateJson raw contents of an assets workflow json file
      * @param prompt       the positive prompt typed by the user
+     * @param lyrics       optional song lyrics, injected at [LYRICS_TOKEN] if the
+     *                     template carries that token (music workflows only)
      * @return a JSONObject (the node graph) ready to wrap in a /prompt request
      * @throws WorkflowException if no injection point can be found
      */
@@ -52,16 +58,23 @@ object WorkflowInjector {
         prompt: String,
         params: GenParams? = null,
         modelLoader: ModelLoaderSpec? = null,
+        lyrics: String = "",
     ): JSONObject {
+        // Lyrics are injected by token first, on the raw text, so they land in the
+        // right node regardless of the prompt strategy below. Empty lyrics simply
+        // clear the token, leaving an instrumental track.
+        val raw =
+            if (templateJson.contains(LYRICS_TOKEN)) templateJson.replace(LYRICS_TOKEN, jsonEscape(lyrics))
+            else templateJson
+
         val graph: JSONObject
         // Strategy 1: explicit placeholder token in the raw text.
-        if (templateJson.contains(PROMPT_TOKEN)) {
+        if (raw.contains(PROMPT_TOKEN)) {
             // JSON-escape the user text so quotes/newlines can't break the JSON.
-            val escaped = JSONObject.quote(prompt).let { it.substring(1, it.length - 1) }
-            graph = JSONObject(templateJson.replace(PROMPT_TOKEN, escaped))
+            graph = JSONObject(raw.replace(PROMPT_TOKEN, jsonEscape(prompt)))
         } else {
             // Strategy 2: parse and locate the positive CLIPTextEncode node.
-            graph = JSONObject(templateJson)
+            graph = JSONObject(raw)
             val targetNodeId = findPositivePromptNode(graph)
                 ?: throw WorkflowException(
                     "No injection point found. Add the token \"$PROMPT_TOKEN\" to the " +
@@ -77,6 +90,11 @@ object WorkflowInjector {
         }
         return stripNonNodes(graph)
     }
+
+    /** JSON-escape user text for embedding inside a string literal (no surrounding
+     *  quotes), so quotes/newlines/backslashes can't break the template JSON. */
+    private fun jsonEscape(text: String): String =
+        JSONObject.quote(text).let { it.substring(1, it.length - 1) }
 
     /**
      * Override the selected model in every node of the loader's [spec] class.
@@ -100,6 +118,7 @@ object WorkflowInjector {
         for (id in graph.keys()) {
             val node = graph.optJSONObject(id) ?: continue
             val inputs = node.optJSONObject("inputs") ?: continue
+            val title = node.optJSONObject("_meta")?.optString("title").orEmpty()
             when (node.optString("class_type")) {
                 "KSampler" -> {
                     inputs.put("steps", p.steps); inputs.put("cfg", p.cfg.toDouble()); inputs.put("seed", p.seed)
@@ -117,30 +136,41 @@ object WorkflowInjector {
                 "EmptyLatentImage" -> {
                     inputs.put("width", p.width); inputs.put("height", p.height)
                 }
+                // Flux 2: guidance replaces CFG; steps live on the scheduler.
+                "FluxGuidance" -> inputs.put("guidance", p.cfg.toDouble())
+                "Flux2Scheduler" -> {
+                    inputs.put("steps", p.steps); inputs.put("width", p.width); inputs.put("height", p.height)
+                }
+                "EmptyFlux2LatentImage" -> {
+                    inputs.put("width", p.width); inputs.put("height", p.height)
+                }
+                // LTX-2 full pipeline drives width/height/duration/fps from labelled
+                // PrimitiveInt nodes (steps/cfg are fixed by ManualSigmas/CFGGuider).
+                "PrimitiveInt" -> when (title) {
+                    "Width" -> inputs.put("value", p.width)
+                    "Height" -> inputs.put("value", p.height)
+                    "Duration" -> inputs.put("value", p.durationSec)
+                    "Frame Rate" -> inputs.put("value", p.fps)
+                }
                 "EmptyHunyuanLatentVideo", "EmptyMochiLatentVideo" -> {
                     inputs.put("width", p.width); inputs.put("height", p.height)
                     // Frame count from clip seconds × fps, snapped to WAN's 4n+1 rule.
                     inputs.put("length", videoFrames(p, temporalStride = 4))
                 }
-                "EmptyLTXVLatentVideo" -> {
-                    inputs.put("width", p.width); inputs.put("height", p.height)
-                    // LTX latents compress time by 8, so frame count must be 8n+1.
-                    inputs.put("length", videoFrames(p, temporalStride = 8))
-                }
-                // LTX uses a custom-sampler pipeline: step count lives on the
-                // scheduler, and the frame rate on the conditioning node.
-                "LTXVScheduler" -> inputs.put("steps", p.steps)
-                "LTXVConditioning" -> inputs.put("frame_rate", p.fps.toDouble())
                 "EmptyAceStep1.5LatentAudio", "EmptyAceStepLatentAudio" ->
                     inputs.put("seconds", p.durationSec.toDouble())
                 "TextEncodeAceStepAudio1.5", "TextEncodeAceStepAudio" -> {
                     inputs.put("duration", p.durationSec.toDouble())
                     if (inputs.has("bpm")) inputs.put("bpm", p.bpm)
                     if (inputs.has("seed")) inputs.put("seed", p.seed)
+                    // Hi-fi codes only on the positive conditioning (non-empty
+                    // tags). Enabling it on the empty negative prompt just burns
+                    // a second autoregressive encode pass for no benefit.
+                    if (inputs.has("generate_audio_codes") && inputs.optString("tags").isNotEmpty())
+                        inputs.put("generate_audio_codes", p.hiFiAudio)
                 }
                 "CreateVideo" -> inputs.put("fps", p.fps.toDouble())
-                // LTX custom-sampler guidance + noise seed.
-                "CFGGuider" -> inputs.put("cfg", p.cfg.toDouble())
+                // Seed for custom-sampler pipelines (Flux 2, LTX-2).
                 "RandomNoise" -> inputs.put("noise_seed", p.seed)
             }
         }

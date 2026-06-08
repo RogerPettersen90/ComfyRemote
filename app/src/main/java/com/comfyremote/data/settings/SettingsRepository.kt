@@ -64,6 +64,7 @@ class SettingsRepository(private val context: Context) {
             .put("fps", p.fps)
             .put("seed", p.seed)
             .put("model", p.model)
+            .put("hiFiAudio", p.hiFiAudio)
             .toString()
         context.dataStore.edit { it[tabKey(type)] = json }
     }
@@ -77,8 +78,15 @@ class SettingsRepository(private val context: Context) {
         val raw = context.dataStore.data.map { it[tabKey(type)] }.first() ?: return null
         return runCatching {
             val o = JSONObject(raw)
-            val variantId = o.optString("variant", Workflows.default(type).id)
-            val def = Workflows.variant(type, variantId).defaults
+            // If the saved variant no longer exists (a workflow was renamed or
+            // replaced between app versions), the saved params belong to a
+            // different graph — start fresh on the new default variant rather than
+            // restoring stale values (and a stale model the server would reject).
+            val savedVariant = o.optString("variant", "")
+            if (Workflows.variants(type).none { it.id == savedVariant }) {
+                return@runCatching Workflows.default(type).let { it.id to it.defaults }
+            }
+            val def = Workflows.variant(type, savedVariant).defaults
             val params = GenParams(
                 steps = o.optInt("steps", def.steps),
                 cfg = o.optDouble("cfg", def.cfg.toDouble()).toFloat(),
@@ -89,8 +97,9 @@ class SettingsRepository(private val context: Context) {
                 fps = o.optInt("fps", def.fps),
                 seed = o.optLong("seed", def.seed),
                 model = o.optString("model", def.model),
+                hiFiAudio = o.optBoolean("hiFiAudio", def.hiFiAudio),
             )
-            variantId to params
+            savedVariant to params
         }.getOrNull()
     }
 }

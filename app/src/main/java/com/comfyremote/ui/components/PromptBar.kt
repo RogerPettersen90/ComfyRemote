@@ -77,3 +77,27 @@ fun PromptBar(
         }
     }
 }
+
+/**
+ * Optional lyrics input for the Music tab. ACE-Step only sings when the model's
+ * `lyrics` field is populated; left empty it produces an instrumental track.
+ * Section tags like `[verse]` / `[chorus]` / `[bridge]` shape the structure.
+ */
+@Composable
+fun LyricsField(
+    lyrics: String,
+    enabled: Boolean,
+    onLyricsChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = lyrics,
+        onValueChange = onLyricsChange,
+        modifier = modifier.fillMaxWidth(),
+        label = { Text("Lyrics (optional)") },
+        placeholder = { Text("Leave empty for instrumental.\n[verse]\n…\n[chorus]\n…") },
+        minLines = 3,
+        maxLines = 10,
+        enabled = enabled,
+    )
+}

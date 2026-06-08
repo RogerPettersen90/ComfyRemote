@@ -74,6 +74,9 @@ class GenerationViewModel(app: Application) : AndroidViewModel(app) {
     fun onPromptChange(type: GenType, text: String) =
         states.getValue(type).update { it.copy(prompt = text) }
 
+    fun onLyricsChange(type: GenType, text: String) =
+        states.getValue(type).update { it.copy(lyrics = text) }
+
     fun onParamsChange(type: GenType, params: GenParams) {
         states.getValue(type).update { it.copy(params = params) }
         persist(type)
@@ -121,6 +124,7 @@ class GenerationViewModel(app: Application) : AndroidViewModel(app) {
     fun generate(type: GenType) {
         val flow = states.getValue(type)
         val prompt = flow.value.prompt
+        val lyrics = flow.value.lyrics
         if (prompt.isBlank() || flow.value.isBusy) return
 
         val variant = Workflows.variant(type, flow.value.variantId)
@@ -137,7 +141,7 @@ class GenerationViewModel(app: Application) : AndroidViewModel(app) {
                     getApplication<Application>().assets.open(variant.assetFile)
                         .bufferedReader().use { it.readText() }
                 }
-                val graph = WorkflowInjector.inject(template, prompt, params, variant.modelLoader)
+                val graph = WorkflowInjector.inject(template, prompt, params, variant.modelLoader, lyrics)
 
                 // 2) Queue it.
                 val promptId = connection.queuePrompt(graph)

@@ -22,6 +22,9 @@ data class GenParams(
     val fps: Int,           // video frame rate (used to derive frame count from durationSec)
     val seed: Long,
     val model: String = "",
+    /** Music only: ACE-Step `generate_audio_codes`. Higher-fidelity (clearer
+     *  vocals) at the cost of a slower text-encode pass. */
+    val hiFiAudio: Boolean = false,
 ) {
     val randomSeed: Boolean get() = seed < 0
 

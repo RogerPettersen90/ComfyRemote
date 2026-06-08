@@ -22,12 +22,12 @@
   },
   "24": {
     "class_type": "ModelSamplingSD3",
-    "inputs": { "model": ["20", 0], "shift": 8.0 },
+    "inputs": { "model": ["20", 0], "shift": 5.0 },
     "_meta": { "title": "ModelSampling (High)" }
   },
   "25": {
     "class_type": "ModelSamplingSD3",
-    "inputs": { "model": ["21", 0], "shift": 8.0 },
+    "inputs": { "model": ["21", 0], "shift": 5.0 },
     "_meta": { "title": "ModelSampling (Low)" }
   },
   "26": {

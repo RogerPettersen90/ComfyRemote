@@ -37,6 +37,8 @@ data class GeneratedMedia(
  */
 data class GenUiState(
     val prompt: String = "",
+    /** Optional song lyrics (Music tab only). Empty → instrumental track. */
+    val lyrics: String = "",
     val params: GenParams = GenParams.defaults(GenType.IMAGE),
     /** Id of the selected [com.comfyremote.data.model.WorkflowVariant] for this tab. */
     val variantId: String = "",

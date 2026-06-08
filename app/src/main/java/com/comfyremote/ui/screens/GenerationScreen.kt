@@ -16,6 +16,7 @@ import com.comfyremote.data.model.GenType
 import com.comfyremote.ui.GenerationViewModel
 import com.comfyremote.ui.components.AdvancedPanel
 import com.comfyremote.ui.components.GenerationProgress
+import com.comfyremote.ui.components.LyricsField
 import com.comfyremote.ui.components.MediaOutput
 import com.comfyremote.ui.components.PromptBar
 
@@ -54,6 +55,15 @@ fun GenerationScreen(
             onGenerate = { viewModel.generate(type) },
             onCancel = { viewModel.cancel(type) },
         )
+
+        // 1b) Lyrics input — Music tab only (empty → instrumental)
+        if (type == GenType.MUSIC) {
+            LyricsField(
+                lyrics = state.lyrics,
+                enabled = !state.isBusy,
+                onLyricsChange = { viewModel.onLyricsChange(type, it) },
+            )
+        }
 
         // 2) Collapsible advanced parameters (disabled while a run is in flight)
         AdvancedPanel(
